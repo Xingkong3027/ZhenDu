@@ -104,6 +104,28 @@ try:
     checks["clear_preserves_sources_and_files"] = source in window.files and all(Path(path).is_file() for path in saved)
     window.job_progress(ids[0], {"fraction": .5, "stage": "late", "output_size": 8})
     checks["late_progress_ignored"] = not window.jobs and window.progress_bar.value() == 0
+    for split in (False, True):
+        label = "split" if split else "single"
+        with patch.object(Engine, "input_args", paced_input):
+            window.enqueue([source], JobConfig(compress=True, speed="ultrafast", quality=34,
+                                               width=160, height=90, audio_mode="none",
+                                               container="mp4", clip=True, clip_end=6,
+                                               split=split, split_mode="duration", split_duration=3))
+            job = window.jobs[window.batch_ids[0]]
+            # This tiny MP4 cannot fill the default 256 KiB I/O buffer before the first cut.
+            wait_for(lambda: job["output_size"] > 48 or window.worker is None)
+            initial = job["output_size"]
+            wait_for(lambda: job["output_size"] > initial or window.worker is None)
+            checks[f"mp4_{label}_grows_before_first_cut"] = (
+                job["status"] == "running" and job["fraction"] < .5 and 48 < initial < job["output_size"] < 256 * 1024
+                and job["item"].text(3) == format_size(job["output_size"])
+                and sum(job["part_sizes"].values()) == job["output_size"]
+            )
+            wait_for(lambda: window.worker is None)
+            checks[f"mp4_{label}_final_sizes"] = job["status"] == "complete" and len(job["result"].outputs) == (2 if split else 1) and (
+                job["output_size"] == sum(Path(path).stat().st_size for path in job["result"].outputs)
+            )
+        window.clear_task_list()
     with patch.object(Engine, "input_args", paced_input):
         window.enqueue([source], JobConfig(container="mkv"))
         checks["new_round_zero"] = window.progress_bar.value() == 0

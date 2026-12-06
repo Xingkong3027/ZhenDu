@@ -1,5 +1,15 @@
 # 更新记录 / Changelog
 
+## 2.1.2 — 2026-12-06
+
+### 简体中文
+
+- 修复低码率 MP4 在处理时长时间停留在 48 B 的问题。单文件和分段输出会及时写出已有数据，Windows 上读取当前文件大小。
+
+### English
+
+- Fix low-bitrate MP4 output sizes getting stuck at 48 B during processing. Single files and split parts flush written packets promptly, and live sampling reads the current size on Windows.
+
 ## 2.1.1 — 2026-10-30
 
 ### 简体中文

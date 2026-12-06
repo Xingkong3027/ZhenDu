@@ -167,8 +167,12 @@ class Engine:
             stats.update(self.output_sizes.snapshot())
         self.progress({"fraction": min(max(fraction, 0.0), 0.995), "stage": stage, **stats})
 
-    def run_ffmpeg(self, args, duration, base=0.0, span=1.0, stage=None):
+    def run_ffmpeg(self, args, duration, base=0.0, span=1.0, stage=None, *, segmented=False):
         stage = stage or t("处理中", "Processing")
+        # Flush the actual muxer so low-bitrate outputs grow before its I/O buffer fills.
+        # The segment muxer opens its own muxer for each file.
+        flush = ["-segment_format_options", "flush_packets=1"] if segmented else ["-flush_packets", "1"]
+        args = args[:-1] + flush + args[-1:]
         self.commands.append([str(arg) for arg in args])
         self.log(subprocess.list2cmdline([str(arg) for arg in args]))
         values = {}
@@ -223,7 +227,8 @@ class Engine:
         if fps:
             args += ["-segment_time_delta", f"{0.5 / fps:.9f}"]
         pattern = stage_dir / (stem + "_part%03d" + extension)
-        self.run_ffmpeg(args + segment_args + [str(pattern)], length, stage=t("截取后分割" if config.clip else "分割中", "Trimming and splitting" if config.clip else "Splitting"))
+        self.run_ffmpeg(args + segment_args + [str(pattern)], length, segmented=True,
+                        stage=t("截取后分割" if config.clip else "分割中", "Trimming and splitting" if config.clip else "Splitting"))
         return sorted(stage_dir.glob(stem + "_part*" + extension))
 
     def scan_cuts(self, source, info, target, safe, base=0.0):
@@ -290,7 +295,7 @@ class Engine:
             output = str(pattern)
         else:
             output = str(pattern).replace("%03d", "001")
-        self.run_ffmpeg(args + [output], scan_info.duration, base=scan_base + 0.15, span=0.85 - scan_base,
+        self.run_ffmpeg(args + [output], scan_info.duration, base=scan_base + 0.15, span=0.85 - scan_base, segmented=bool(cuts),
                         stage=t("快速大小分割", "Fast size splitting"))
         outputs = sorted(stage_dir.glob(original_stem + "_part*" + extension))
         maximum = max((path.stat().st_size for path in outputs), default=0)

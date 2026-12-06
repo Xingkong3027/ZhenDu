@@ -40,7 +40,8 @@ class OutputSizes:
                     try:
                         if not entry.is_file(follow_symlinks=False):
                             continue
-                        size = entry.stat(follow_symlinks=False).st_size
+                        # On Windows, DirEntry.stat can reuse stale directory enumeration data.
+                        size = os.stat(entry.path, follow_symlinks=False).st_size
                     except OSError:
                         continue
                     if entry.name == ".encoding" + self.extension:
