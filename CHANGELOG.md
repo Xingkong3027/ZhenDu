@@ -1,5 +1,12 @@
 # 更新记录 / Changelog
 
+## 2.1.3
+
+- 多段任务最多并行校验 4 段，每段仍执行原有的 `ffprobe` 检查。全部通过后按原顺序发布，校验失败或取消时清理任务输出。
+- 同一份 318 MiB MP4 流复制实测，切 20 段总耗时由 3.12 秒降至 1.87 秒（减少 40%），切 60 段由 6.76 秒降至 3.42 秒（减少 49%）。
+- Validate up to four segments in parallel with the same per-file `ffprobe` checks. Publish in order after every check passes and clean up task outputs on failure or cancellation.
+- With the same 318 MiB MP4 in stream-copy mode, total time fell from 3.12 s to 1.87 s for 20 segments (40% less) and from 6.76 s to 3.42 s for 60 segments (49% less).
+
 ## 2.1.2 — 2026-12-06
 
 ### 简体中文

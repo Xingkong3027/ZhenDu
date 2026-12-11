@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
@@ -62,10 +63,59 @@ class OutputLayoutTests(unittest.TestCase):
 
     def test_split_outputs_directly_in_selected_folder(self):
         target = self.root / "split"
-        result = self.process(JobConfig(split=True, split_count=2), target)
-        self.assertEqual(len(result.outputs), 2)
+        result = self.process(JobConfig(split=True, split_count=4), target)
+        self.assertEqual(len(result.outputs), 4)
         self.assertEqual({Path(p).parent for p in result.outputs}, {target})
-        self.assertEqual(len(list(target.iterdir())), 2)
+        self.assertEqual(len(list(target.iterdir())), 4)
+        record = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
+        self.assertEqual([item["file"] for item in record["outputs"]], [Path(p).name for p in result.outputs])
+
+    def test_corrupt_segment_blocks_publication_and_is_cleaned_up(self):
+        target = self.root / "corrupt"
+        engine = Engine()
+        split = engine.single_or_timed
+
+        def corrupt_output(*args):
+            outputs = split(*args)
+            outputs[1].write_bytes(b"nonempty but invalid MP4")
+            return outputs
+
+        with patch.object(engine, "single_or_timed", side_effect=corrupt_output), patch("zhendu.engine.publish_file") as publish:
+            with self.assertRaises(RuntimeError):
+                engine.process(self.source, JobConfig(split=True, split_count=4), target, history_root=self.history)
+        publish.assert_not_called()
+        self.assertFalse(engine.runner.processes)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_cancel_while_verifying_segments(self):
+        target = self.root / "cancel_verification"
+        engine = Engine()
+        started = Event()
+        cancelled = Event()
+        start = engine.runner.start
+
+        def cancel_when_probing():
+            if started.wait(10):
+                engine.cancel()
+            cancelled.set()
+
+        def start_and_wait_for_cancel(args):
+            process = start(args)
+            if Path(args[0]).name == "ffprobe.exe" and Path(args[-1]).parent.name.startswith(".zhendu-"):
+                started.set()
+                cancelled.wait(10)
+            return process
+
+        canceller = Thread(target=cancel_when_probing)
+        canceller.start()
+        try:
+            with patch.object(engine.runner, "start", side_effect=start_and_wait_for_cancel):
+                with self.assertRaises(Cancelled):
+                    engine.process(self.source, JobConfig(split=True, split_count=4), target, history_root=self.history)
+        finally:
+            canceller.join()
+        self.assertFalse(engine.runner.processes)
+        self.assertEqual(list(target.iterdir()), [])
 
     def test_enabled_mode_preserves_original_layout_and_manifest(self):
         result = self.process(task_subfolders=True)

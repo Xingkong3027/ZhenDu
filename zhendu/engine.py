@@ -1,3 +1,4 @@
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from datetime import datetime
 import json
@@ -351,6 +352,34 @@ class Engine:
                 raise UserError("分段数超过 9999，请提高目标大小。", "More than 9999 parts; increase the target size.")
         return outputs
 
+    def verify_output(self, output):
+        self.runner.check()
+        if not output.is_file() or output.stat().st_size == 0:
+            raise UserError("输出视频为空。", "The output video is empty.")
+        info = probe(output, self.runner)
+        return {"file": output.name, "duration": info.duration, "size": info.size,
+                "video_codec": info.video_codec, "audio_tracks": len(info.audio)}
+
+    def verify_outputs(self, outputs):
+        if len(outputs) == 1:
+            return [self.verify_output(outputs[0])]
+
+        # Each probe reads metadata from a separate, closed file.
+        workers = min(len(outputs), os.process_cpu_count() or 1, 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(self.verify_output, output) for output in outputs]
+            done, pending = wait(futures, return_when=FIRST_EXCEPTION)
+            try:
+                for future in done:
+                    future.result()
+            except Exception:
+                # Stop active probes before the task removes the staging directory.
+                self.runner.cancel()
+                for future in pending:
+                    future.cancel()
+                raise
+            return [future.result() for future in futures]
+
     def process(self, source, config, output_root=None, *, task_subfolders=False, history_root=None):
         config = JobConfig.from_dict(asdict(config))
         source = Path(source).resolve()
@@ -380,21 +409,16 @@ class Engine:
                 outputs = self.single_or_timed(source, config, info, stage_dir, extension, start, end - start)
             if not outputs:
                 raise UserError("没有生成输出视频。", "No output video was created.")
-            verified = []
-            for output in outputs:
-                self.runner.check()
-                if not output.is_file() or output.stat().st_size == 0:
-                    raise UserError("输出视频为空。", "The output video is empty.")
-                output_info = probe(output, self.runner)
-                verified.append({"file": output.name, "duration": output_info.duration, "size": output_info.size,
-                                 "video_codec": output_info.video_codec, "audio_tracks": len(output_info.audio)})
+            verified = self.verify_outputs(outputs)
             self.runner.check()
             for output, details in zip(outputs, verified):
+                self.runner.check()
                 stem = safe_name(source.stem)
                 name = output.name if task_subfolders else stem + "_ZhenDu" + output.name[len(stem):]
                 final = publish_file(output, directory, name)
                 details["file"] = final.name
                 published.append(str(final))
+            self.runner.check()
             elapsed = time.monotonic() - started
             record = {"app": "ZhenDu", "input": str(source), "settings": asdict(config), "task_subfolders": task_subfolders,
                       "output_directory": str(directory), "requested_range": [start, end], "outputs": verified,
