@@ -14,6 +14,7 @@ from zhendu.config import JobConfig, Store, atomic_json
 from zhendu.language import UserError, language
 from zhendu.source_settings import config_from_draft
 from zhendu.ui import MainWindow
+from zhendu.window_theme import install_window_theme, title_bar_is_dark
 
 
 def wait_for(predicate, seconds=20):
@@ -27,6 +28,7 @@ root = Path(sys.argv[1]).resolve()
 root.mkdir(parents=True, exist_ok=True)
 long, short = [str(Path(path).resolve()) for path in sys.argv[2:4]]
 app = QApplication([])
+install_window_theme(app)
 language.selection = "zh_CN"
 window = MainWindow(Store(root / "config"))
 window.output_dir.setText(str(root / "processed"))
@@ -49,7 +51,10 @@ def click_position(slider, fraction):
 try:
     window.add_files([long, short])
     select(long)
-    checks["sync_defaults_and_visible"] = [check.isChecked() for check in window.sync_checks.values()] == [True, False, False] and all(not check.isHidden() for check in window.sync_checks.values())
+    checks["sync_buttons_available"] = all(button.isEnabled() and not button.isHidden() for button in window.sync_buttons.values())
+    checks["matched_panes_and_visible_log"] = abs(window.file_tree.width() - window.task_tree.width()) <= 1 and window.file_tree.height() == window.task_tree.height() and window.log_view.isVisible()
+    wait_for(lambda: not window.files[long].icon(0).isNull() and not window.files[short].icon(0).isNull())
+    initial_quality = window.quality.value()
     actual_output = window.output_dir.text()
     window.output_dir.setText("D:/Videos/Processed")
     for choice in ("zh_CN", "en"):
@@ -66,29 +71,32 @@ try:
     window.clip_end.setText("8")
     window.split.setChecked(True)
     window.split_count.setValue(2)
+    window.files[short].setCheckState(0, Qt.CheckState.Unchecked)
+    checks["sync_disabled_without_checked_target"] = not window.sync_buttons["compression"].isEnabled()
+    window.sync_checked("compression")
     select(short)
-    checks["compression_shared_trim_split_independent"] = window.quality.value() == 27 and not window.clip.isChecked() and not window.split.isChecked()
+    checks["unchecked_source_stays_independent"] = window.quality.value() == initial_quality and not window.clip.isChecked() and not window.split.isChecked()
     window.clip.setChecked(True)
     window.clip_start.setText("1")
     window.clip_end.setText("3")
     select(long)
+    window.files[short].setCheckState(0, Qt.CheckState.Checked)
+    window.sync_buttons["compression"].click()
     checks["source_switch_restores_settings"] = window.snapshot().clip_start == 2 and window.snapshot().clip_end == 8 and window.split.isChecked()
-    window.sync_checks["compression"].setChecked(False)
     window.quality.setValue(31)
     select(short)
-    checks["compression_sync_off_is_independent"] = window.quality.value() == 27
-    window.sync_checks["split"].setChecked(True)
+    checks["compression_sync_is_one_time"] = window.quality.value() == 27
     window.split.setChecked(True)
     window.split_count.setValue(3)
+    window.sync_buttons["split"].click()
+    window.split_count.setValue(4)
     select(long)
-    checks["split_sync_on_applies_current_and_updates"] = window.split.isChecked() and window.split_count.value() == 3
-    window.sync_checks["split"].setChecked(False)
+    checks["split_sync_copies_current_once"] = window.split.isChecked() and window.split_count.value() == 3
     window.split_count.setValue(2)
-    window.sync_checks["clip"].setChecked(True)
     window.reset_range()
+    window.sync_buttons["clip"].click()
     select(short)
     checks["synced_full_end_is_per_video"] = window.clip_start.text() == "00:00:00.000" and window.clip_end.text() == "" and window.snapshot().bounds(4) == (0, 4)
-    window.sync_checks["clip"].setChecked(False)
     window.clip_start.setText("1")
     window.clip_end.setText("3")
     window.split.setChecked(False)
@@ -117,8 +125,7 @@ try:
     select(long)
     window.clip_start.setText("2")
     window.clip_end.setText("8")
-    window.sync_checks["compression"].setChecked(True)
-    checks["sync_flags_persist"] = Store(window.store.root).data["sync_settings"] == {"compression": True, "clip": False, "split": False}
+    window.sync_buttons["compression"].click()
     slider = window.player.slider
     click_position(slider, 0.75)
     QTest.qWait(250)
@@ -159,7 +166,17 @@ try:
     checks["two_parts_and_one_video"] = [len(job["result"].outputs) for job in jobs] == [2, 1]
     checks["successful_sources_auto_removed"] = not window.files and not window.source_settings.sources and not window.active_source
     checks["first_batch_completes_at_100"] = window.progress_bar.value() == 1000
-    window.task_tree.setCurrentItem(jobs[0]["item"].child(0))
+    window.task_tree.setCurrentItem(jobs[0]["item"])
+    checks["split_job_has_one_main_row"] = jobs[0]["item"].childCount() == 0
+    window.task_details_button.click()
+    parts = window.output_dialog
+    checks["two_parts_in_separate_window"] = parts.tree.topLevelItemCount() == 2
+    if app.platformName() == "windows":
+        checks["detail_uses_same_title_bar_theme"] = title_bar_is_dark(parts) == title_bar_is_dark(window)
+    part_path = jobs[0]["result"].outputs[0]
+    wait_for(lambda: not window.output_media_rows[part_path].icon(0).isNull())
+    parts.grab().save(str(root / "task-details.png"))
+    parts.close()
     menu = window.create_result_menu()
     menu.popup(window.mapToGlobal(QPoint(500, 300)))
     app.processEvents()
@@ -169,7 +186,7 @@ try:
     checks["context_menu_dark_background"] = max(color.red(), color.green(), color.blue()) < 100
     menu_image = snapshot.toImage()
     checks["context_menu_readable_text"] = sum(1 for y in range(menu_image.height()) for x in range(menu_image.width()) if min(menu_image.pixelColor(x, y).getRgb()[:3]) > 170) > 30
-    task_image = window.task_tree.viewport().grab(window.task_tree.visualItemRect(jobs[0]["item"].child(0))).toImage()
+    task_image = window.task_tree.viewport().grab(window.task_tree.visualItemRect(jobs[0]["item"])).toImage()
     checks["selected_result_text_has_contrast"] = sum(1 for y in range(task_image.height()) for x in range(task_image.width()) if min(task_image.pixelColor(x, y).getRgb()[:3]) > 170) > 20
     menu.close()
     menu.deleteLater()
@@ -196,7 +213,8 @@ try:
     checks["failed_round_cannot_copy_old_outputs"] = not window.cancel_button.isEnabled()
     language.selection = "en"
     window.retranslate()
-    checks["english_sync_label"] = all(check.text() == "Sync settings" for check in window.sync_checks.values())
+    checks["english_sync_labels"] = [button.text() for button in window.sync_buttons.values()] == ["Sync compression settings", "Sync trim settings", "Sync split settings"]
+    checks["timestamped_log"] = all(line[0] == "[" and line[3] == ":" and line[6] == ":" and line[9:11] == "] " for line in window.log_view.toPlainText().splitlines())
     checks["finished_summary_translates"] = "failed 1" in window.progress_label.text()
     QTest.qWait(150)
     source_image = window.file_tree.viewport().grab(window.file_tree.visualItemRect(item)).toImage()

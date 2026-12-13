@@ -58,7 +58,7 @@ try:
     window.apply_config(editing)
     outputs = window.result_paths(False)
     checks["all_four_real_results"] = len(outputs) == 4 and all(Path(path).is_file() for path in outputs)
-    checks["output_rows"] = all(job["item"].childCount() == 2 and job["item"].isExpanded() for job in jobs)
+    checks["output_rows_grouped"] = all(job["item"].childCount() == 0 for job in jobs)
     checks["footer_becomes_copy"] = window.cancel_button.text() in {"复制文件", "Copy files"} and window.cancel_button.isEnabled()
     window.cancel_button.click()
     app.processEvents()
@@ -87,31 +87,32 @@ try:
     effect = bytes(clipboard.mimeData().data('application/x-qt-windows-mime;value="Preferred DropEffect"'))
     checks["copy_not_cut"] = effect == (1).to_bytes(4, "little")
     parent = jobs[0]["item"]
-    child = parent.child(0)
     one = outputs[0]
-    window.task_tree.setCurrentItem(child)
-    window.copy_result_button.click()
+    window.task_tree.setCurrentItem(parent)
+    window.task_details_button.click()
+    details = window.output_dialog
+    checks["two_selectable_output_rows"] = details.tree.topLevelItemCount() == 2
+    details.copy.click()
     checks["single_file_copy"] = [str(Path(url.toLocalFile()).resolve()) for url in clipboard.mimeData().urls()] == [one]
     parent.setSelected(True)
-    jobs[1]["item"].child(0).setSelected(True)
-    checks["multi_select_deduplicates"] = len(window.result_paths()) == 3 and len(set(window.result_paths())) == 3
+    jobs[1]["item"].setSelected(True)
+    checks["multi_select_deduplicates"] = len(window.result_paths()) == 4 and len(set(window.result_paths())) == 4
     window.task_tree.clearSelection()
     window.task_tree.setCurrentItem(parent)
     checks["parent_selects_both_parts"] = window.result_paths() == outputs[:2]
     with patch("zhendu.ui.QInputDialog.getItem", return_value=("2. " + Path(outputs[1]).name, True)):
         checks["choose_specific_part"] = window.choose_result() == outputs[1]
-    window.task_tree.setCurrentItem(child)
     with patch("zhendu.ui.QDesktopServices.openUrl", return_value=True) as opener:
-        window.open_video_button.click()
+        details.open_video.click()
         checks["opens_system_player_file"] = str(Path(opener.call_args.args[0].toLocalFile()).resolve()) == one
     with patch("zhendu.ui.QDesktopServices.openUrl", return_value=False), patch("zhendu.ui.error_message") as warning:
-        window.open_result()
+        details.open_video.click()
         checks["default_player_failure_explained"] = warning.call_count == 1
     observer = QAudioBufferOutput(window)
     window.player.media.setAudioBufferOutput(observer)
     audio = []
     observer.audioBufferReceived.connect(lambda buffer: audio.append(buffer.isValid()))
-    window.preview_result_button.click()
+    details.preview.click()
     wait_for(lambda: window.player.play_button.isEnabled() and one in window.media_infos)
     window.player.toggle()
     wait_for(lambda: window.player.frame_count > 5 and any(audio))
@@ -138,7 +139,7 @@ try:
     removed = Path(one)
     contents = removed.read_bytes()
     removed.unlink()
-    with patch("zhendu.ui.error_message") as warning:
+    with patch("zhendu.ui.error_message") as warning, patch("zhendu.ui.QInputDialog.getItem", return_value=("1. " + Path(one).name, True)):
         window.copy_selected_results()
         window.open_result()
         checks["missing_file_explained_clipboard_unchanged"] = warning.call_count == 2 and [str(Path(url.toLocalFile()).resolve()) for url in clipboard.mimeData().urls()] == [one]

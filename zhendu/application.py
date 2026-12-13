@@ -1,6 +1,7 @@
 import argparse
 from collections import OrderedDict
 from dataclasses import asdict
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -337,8 +338,10 @@ def main(argv=None):
             try:
                 if log_path.exists() and log_path.stat().st_size > 2 * 1024**2:
                     log_path.replace(store.root / "application.previous.log")
+                stamp = datetime.now().strftime("[%H:%M:%S]")
                 with log_path.open("a", encoding="utf-8") as handle:
-                    handle.write(str(message) + "\n")
+                    for line in str(message).splitlines() or [""]:
+                        handle.write(f"{stamp} {line}\n")
             except OSError:
                 pass
 

@@ -53,15 +53,18 @@ try:
         wait_for(lambda: window.jobs[ids[0]]["output_size"] > 0)
         first = window.jobs[ids[0]]
         checks["live_size_before_completion"] = first["status"] == "running" and first["item"].text(3) == format_size(first["output_size"])
-        checks["live_parts_sum"] = bool(first["live_parts"]) and sum(first["part_sizes"].values()) == first["output_size"]
-        child = first["item"].child(0)
-        window.task_tree.setCurrentItem(child)
+        checks["live_parts_sum"] = bool(first["part_sizes"]) and sum(first["part_sizes"].values()) == first["output_size"]
+        window.task_tree.setCurrentItem(first["item"])
+        window.task_details_button.click()
+        details = window.output_dialog
         window.refresh_result_actions()
-        checks["unfinished_files_not_actionable"] = not window.result_paths() and not window.copy_result_button.isEnabled() and not child.data(0, Qt.ItemDataRole.UserRole + 1)
+        checks["unfinished_files_not_actionable"] = not window.result_paths() and details.tree.topLevelItemCount() > 0 and not details.copy.isEnabled()
         initial = first["output_size"]
         wait_for(lambda: first["output_size"] > initial)
         checks["size_grows_without_finishing"] = first["status"] == "running"
         wait_for(lambda: first["status"] == "complete")
+        checks["details_update_when_job_completes"] = details.tree.topLevelItemCount() == len(first["result"].outputs) and details.copy.isEnabled()
+        details.close()
         checks["next_job_keeps_clear_disabled"] = not window.clear_tasks_button.isEnabled() and window.worker is not None
         wait_for(lambda: window.worker is None)
     checks["both_complete_and_clear_enabled"] = all(window.jobs[key]["status"] == "complete" for key in ids) and window.clear_tasks_button.isEnabled()
@@ -70,7 +73,7 @@ try:
         sizes = {Path(path).name: Path(path).stat().st_size for path in job["result"].outputs}
         saved.extend(job["result"].outputs)
         checks["final_exact_bytes_" + str(ids.index(key))] = job["output_size"] == sum(sizes.values()) == job["result"].output_size and job["part_sizes"] == sizes
-        checks["final_children_" + str(ids.index(key))] = job["item"].childCount() == len(sizes) and all(job["item"].child(i).text(3) == format_size(size) for i, size in enumerate(sizes.values()))
+        checks["final_job_is_compact_" + str(ids.index(key))] = job["item"].childCount() == 0
     job = window.jobs[ids[0]]
     original_config, original_parts = job["task"].config, job["part_sizes"]
     original_size = job["output_size"]
@@ -88,7 +91,7 @@ try:
     window.job_progress(ids[0], {"fraction": .2, "stage": "late", "output_size": 8})
     checks["late_progress_cannot_rewrite_final_size"] = job["output_size"] == original_size
     # Verify both languages and narrow desktop layouts with real result rows.
-    for choice, header, label in (("zh_CN", "输出大小", "清空列表"), ("en", "Output size", "Clear list")):
+    for choice, header, label in (("zh_CN", "输出大小", "清空"), ("en", "Output size", "Clear")):
         language.selection = choice
         window.retranslate()
         checks["language_" + choice] = window.task_tree.headerItem().text(3) == header and window.clear_tasks_button.text() == label

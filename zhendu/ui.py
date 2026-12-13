@@ -1,16 +1,18 @@
 from dataclasses import asdict
+from datetime import datetime
 import json
 from pathlib import Path
 import queue
 import uuid
 
-from PySide6.QtCore import QMimeData, QSignalBlocker, Qt, QThreadPool, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QKeySequence, QPalette, QShortcut
+from PySide6.QtCore import QMimeData, QRect, QSize, QSignalBlocker, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView,
+                              QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox,
-                              QSplitter, QStyledItemDelegate, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                              QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+                              QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import __version__
 from .config import JobConfig, Store, atomic_json, parse_time, time_text
@@ -62,9 +64,18 @@ QWidget#tabBody { background: #18222d; }
 QLabel:disabled, QCheckBox:disabled { color: #718496; }
 QLabel#muted:disabled { color: #607181; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: #657687; background: #17212b; border-color: #283642; }
-QScrollBar:vertical { background: #17232e; width: 8px; margin: 0; }
-QScrollBar::handle:vertical { background: #41556a; border-radius: 4px; min-height: 25px; }
+QScrollBar { background: #17232e; border: none; margin: 0; }
+QScrollBar:vertical { width: 8px; }
+QScrollBar:horizontal { height: 8px; }
+QScrollBar::handle { background: #41556a; border-radius: 4px; }
+QScrollBar::handle:hover { background: #5b748a; }
+QScrollBar::handle:vertical { min-height: 25px; }
+QScrollBar::handle:horizontal { min-width: 25px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: #17232e; }
+QAbstractScrollArea::corner { background: #17232e; }
+QTabBar QToolButton { background: #23313f; border: 1px solid #33475a; }
 QProgressBar { border: none; background: #233442; border-radius: 4px; height: 9px; text-align: center; }
 QProgressBar::chunk { background: #51d7b8; border-radius: 4px; }
 QSlider::groove:horizontal { height: 5px; background: #324354; border-radius: 2px; }
@@ -85,7 +96,13 @@ def error_message(parent, error):
     QMessageBox.warning(parent, t("帧渡", "ZhenDu"), text)
 
 
-class SourceDelegate(QStyledItemDelegate):
+MEDIA_PATH = Qt.ItemDataRole.UserRole + 2
+MEDIA_DETAILS = Qt.ItemDataRole.UserRole + 3
+TASK_DETAILS = Qt.ItemDataRole.UserRole + 4
+TASK_OUTPUT = Qt.ItemDataRole.UserRole + 5
+
+
+class MediaRowDelegate(QStyledItemDelegate):
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
         brush = index.data(Qt.ItemDataRole.ForegroundRole)
@@ -94,6 +111,57 @@ class SourceDelegate(QStyledItemDelegate):
             option.palette.setBrush(QPalette.ColorRole.Text, brush)
             option.palette.setBrush(QPalette.ColorRole.HighlightedText, brush)
 
+    def sizeHint(self, option, index):
+        return QSize(0, 78 if index.data(TASK_OUTPUT) else 66)
+
+    def paint(self, painter, option, index):
+        row = QStyleOptionViewItem(option)
+        self.initStyleOption(row, index)
+        widget = row.widget
+        style = widget.style() if widget else QApplication.style()
+        filename = row.text
+        thumbnail = QIcon(row.icon)
+        row.text = ""
+        row.icon = QIcon()
+        row.features &= ~QStyleOptionViewItem.ViewItemFeature.HasDecoration
+        area = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, row, widget)
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, row, painter, widget)
+        painter.save()
+        painter.setClipRect(option.rect)
+        path = index.data(MEDIA_PATH)
+        left = area.left() + 5
+        if path:
+            cover = QRect(left, row.rect.center().y() - 22, 66, 44)
+            painter.fillRect(cover, QColor("#203140"))
+            if thumbnail.isNull():
+                painter.setPen(QColor("#91a4b6"))
+                painter.drawText(cover, Qt.AlignmentFlag.AlignCenter, "▶")
+            else:
+                thumbnail.paint(painter, cover)
+            left = cover.right() + 8
+        lines = [(filename, row.palette.color(QPalette.ColorRole.Text), True)]
+        if details := index.data(MEDIA_DETAILS):
+            lines.append((details, QColor("#c1d2e1"), False))
+        if status := index.data(TASK_DETAILS):
+            lines.append((status, QColor("#9debd8"), False))
+        if output := index.data(TASK_OUTPUT):
+            lines.append((output, QColor("#9debd8"), False))
+        if path:
+            lines.append((path, QColor("#a1b4c7"), False))
+        top = row.rect.center().y() - len(lines) * 15 // 2
+        for line, color, bold in lines:
+            font = QFont(row.font)
+            font.setBold(bold)
+            if not bold:
+                font.setPixelSize(11)
+            painter.setFont(font)
+            painter.setPen(color)
+            width = max(0, row.rect.right() - left - 4)
+            metrics = painter.fontMetrics()
+            display = metrics.elidedText(line, Qt.TextElideMode.ElideMiddle if line == path else Qt.TextElideMode.ElideRight, width)
+            painter.drawText(QRect(left, top, width, 15), Qt.AlignmentFlag.AlignVCenter, display)
+            top += 15
+        painter.restore()
 
 class SettingsDialog(QDialog):
     changed = Signal()
@@ -361,6 +429,10 @@ class MainWindow(QMainWindow):
         self.probes = {}
         self.files = {}
         self.media_infos = {}
+        self.media_covers = {}
+        self.task_media_rows = {}
+        self.output_dialog = None
+        self.output_media_rows = {}
         self.jobs = {}
         self.batch_ids = []
         self.active_source = ""
@@ -376,18 +448,17 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.setWindowIcon(QIcon(str(resource_path("assets/zhendu.ico"))))
         available = QApplication.primaryScreen().availableGeometry()
-        self.resize(min(1360, available.width() - 50), min(820, available.height() - 50))
-        self.setMinimumSize(980, 610)
+        self.resize(min(1360, available.width() - 50), min(760, available.height() - 50))
+        self.setMinimumSize(1180, 610)
         self.setStyleSheet(STYLE)
         self.build_ui()
         try:
             initial = JobConfig.from_dict(store.data.get("last_config", {}))
-            if not store.data["sync_settings"]["split"]:
-                initial.split = False
+            initial.split = False
             self.apply_config(initial)
         except (ValueError, TypeError, UserError):
             self.apply_config(JobConfig())
-        self.source_settings = SourceSettings(self.editor_values(), store.data["sync_settings"])
+        self.source_settings = SourceSettings(self.editor_values())
         self._loading_settings = False
         self.retranslate()
         if store.load_warning:
@@ -453,29 +524,38 @@ class MainWindow(QMainWindow):
         root.addLayout(header)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         root.addWidget(self.splitter, 1)
-        files_panel = QWidget()
-        files_layout = QVBoxLayout(files_panel)
-        files_layout.setContentsMargins(0, 0, 0, 0)
-        files_layout.addWidget(self.label("素材列表", "Sources", "section"))
+        lists_panel = QWidget()
+        lists = QGridLayout(lists_panel)
+        lists.setContentsMargins(0, 0, 0, 0)
+        lists.setColumnStretch(0, 1)
+        lists.setColumnStretch(1, 1)
+        lists.setRowStretch(1, 1)
+        lists.setHorizontalSpacing(10)
+        lists.addWidget(self.label("素材列表", "Sources", "section"), 0, 0)
+        task_header = QHBoxLayout()
+        task_header.addWidget(self.label("任务队列", "Tasks", "section"))
+        task_header.addStretch()
+        self.task_details_button = self.button("详情", "Details", self.show_task_details)
+        task_header.addWidget(self.task_details_button)
+        lists.addLayout(task_header, 0, 1)
         self.file_tree = QTreeWidget()
-        self.file_tree.setItemDelegate(SourceDelegate(self.file_tree))
         self.file_tree.setColumnCount(1)
-        self.file_tree.setHeaderHidden(True)
         self.file_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.file_tree.setRootIsDecorated(False)
         self.file_tree.currentItemChanged.connect(self.select_preview)
         self.file_tree.itemClicked.connect(lambda item, _: self.select_preview(item, None))
-        files_layout.addWidget(self.file_tree, 1)
+        self.file_tree.itemChanged.connect(lambda *_: self.update_sync_ui())
+        lists.addWidget(self.file_tree, 1, 0)
         row = QHBoxLayout()
         row.addWidget(self.button("添加视频", "Add videos", self.add_dialog))
         row.addWidget(self.button("移除", "Remove", self.remove_files))
-        files_layout.addLayout(row)
-        help_label = self.label("可拖入多个视频。勾选要处理的素材，单击任意文件预览。", "Drop videos here. Check sources to process; click any file to preview.", "muted")
+        lists.addLayout(row, 2, 0)
+        help_label = self.label("拖入视频，勾选要处理的素材。", "Drop videos and check the sources to process.", "muted")
         help_label.setWordWrap(True)
-        files_layout.addWidget(help_label)
-        files_panel.setMinimumWidth(150)
-        files_panel.setMaximumWidth(350)
-        self.splitter.addWidget(files_panel)
+        help_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lists.addWidget(help_label, 3, 0)
+        lists_panel.setMinimumWidth(456)
+        self.splitter.addWidget(lists_panel)
         middle = QWidget()
         middle_layout = QVBoxLayout(middle)
         middle_layout.setContentsMargins(4, 0, 4, 0)
@@ -488,6 +568,8 @@ class MainWindow(QMainWindow):
         self.info_label.setWordWrap(True)
         middle_layout.addWidget(self.info_label)
         self.player = Player()
+        self.player.surface.setMinimumHeight(150)
+        self.player.video.setMinimumHeight(150)
         self.player.video.setMaximumHeight(300)
         self.player.surface.setMaximumHeight(250)
         self.player.error.connect(self.append_log)
@@ -495,25 +577,32 @@ class MainWindow(QMainWindow):
         self.player.mark_end.connect(self.set_b)
         self.player.loaded.connect(self.player_loaded)
         middle_layout.addWidget(self.player, 3)
-        queue_header = QHBoxLayout()
-        queue_header.addWidget(self.label("任务队列", "Tasks", "section"))
-        queue_header.addStretch()
-        self.clear_tasks_button = self.button("清空列表", "Clear list", self.clear_task_list)
-        queue_header.addWidget(self.clear_tasks_button)
-        queue_header.addWidget(self.button("重试失败任务", "Retry failed", self.retry_failed))
-        queue_header.addWidget(self.button("打开输出", "Open output", self.open_output))
-        middle_layout.addLayout(queue_header)
+        middle_layout.addWidget(self.label("处理日志", "Processing log", "section"))
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(1200)
+        middle_layout.addWidget(self.log_view, 2)
+        queue_actions = QHBoxLayout()
+        self.clear_tasks_button = self.button("清空", "Clear", self.clear_task_list)
+        queue_actions.addWidget(self.clear_tasks_button)
+        queue_actions.addWidget(self.button("重试失败", "Retry failed", self.retry_failed))
+        output_folder = self.button("打开输出", "Folder", self.open_output)
+        self.bind(output_folder, "打开输出文件夹", "Open output folder", "setToolTip")
+        queue_actions.addWidget(output_folder)
+        lists.addLayout(queue_actions, 2, 1)
         self.task_tree = QTreeWidget()
         self.task_tree.setObjectName("taskResults")
         self.task_tree.setColumnCount(4)
-        self.task_tree.setRootIsDecorated(True)
+        self.task_tree.setRootIsDecorated(False)
         self.task_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.task_tree.setMinimumHeight(110)
-        self.task_tree.setMaximumHeight(200)
-        self.task_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.task_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.task_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.task_tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        for column in (1, 2, 3):
+            self.task_tree.hideColumn(column)
+        for tree in (self.file_tree, self.task_tree):
+            tree.setHeaderHidden(True)
+            tree.setIndentation(12)
+            tree.setItemDelegate(MediaRowDelegate(tree))
+            tree.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+            tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.task_tree.itemDoubleClicked.connect(self.activate_result)
         self.task_tree.itemSelectionChanged.connect(self.refresh_result_actions)
         self.task_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -521,15 +610,18 @@ class MainWindow(QMainWindow):
         shortcut = QShortcut(QKeySequence.StandardKey.Copy, self.task_tree)
         shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         shortcut.activated.connect(self.copy_selected_results)
-        middle_layout.addWidget(self.task_tree, 1)
+        lists.addWidget(self.task_tree, 1, 1)
         result_actions = QHBoxLayout()
         self.copy_result_button = self.button("复制文件", "Copy files", self.copy_selected_results)
-        self.open_video_button = self.button("打开视频", "Open video", self.open_result)
+        self.open_video_button = self.button("打开视频", "Open", self.open_result)
+        self.bind(self.open_video_button, "用系统播放器打开视频", "Open video in the system player", "setToolTip")
         self.preview_result_button = self.button("预览", "Preview", self.preview_result)
         for button in (self.copy_result_button, self.open_video_button, self.preview_result_button):
             result_actions.addWidget(button)
-        result_actions.addStretch()
-        middle_layout.addLayout(result_actions)
+        lists.addLayout(result_actions, 3, 1)
+        self.source_task_grid = lists
+        self.task_toolbars = (queue_actions, result_actions)
+        middle.setMinimumWidth(330)
         self.splitter.addWidget(middle)
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -549,14 +641,18 @@ class MainWindow(QMainWindow):
         row.addWidget(self.button("管理", "Manage", self.manage_presets))
         right_layout.addLayout(row)
         self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(False)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
         right_layout.addWidget(self.tabs, 1)
         right.setMinimumWidth(300)
         right.setMaximumWidth(430)
         self.splitter.addWidget(right)
-        self.splitter.setSizes([210, 730, 350])
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setSizes([585, 385, 342])
+        self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 1)
         compression = self.tab("压缩", "Compress")
-        self.sync_checks = {}
+        self.sync_buttons = {}
         self.add_sync_option(compression, "compression")
         self.compress = self.check("启用视频压缩", "Encode / compress video")
         compression.addWidget(self.compress)
@@ -625,11 +721,15 @@ class MainWindow(QMainWindow):
         self.form_row(trim_form, "起点 A", "Start A", self.clip_start)
         self.form_row(trim_form, "终点 B", "End B", self.clip_end)
         trim.addLayout(trim_form)
+        self.precise_trim = self.check("精确截取", "Precise trim")
+        trim.addWidget(self.precise_trim)
+        self.allow_trim_reencode = self.check("无法安全拼接时允许整段重编码", "Allow full re-encoding if the splice is unsafe")
+        trim.addWidget(self.allow_trim_reencode)
         trim.addWidget(self.button("重置为完整视频", "Reset to full video", self.reset_range))
         note = self.label("在预览中拖动时间轴，再用“设为 A/B”选择范围。可同时启用分割，按选中范围计算分段。", "Seek in the preview and set A/B. Splitting can be enabled together and uses the selected range.", "muted")
         note.setWordWrap(True)
         trim.addWidget(note)
-        note = self.label("快速流复制截取受关键帧限制。需要精确边界时，请启用视频压缩／重编码。", "Fast stream-copy trimming is limited by keyframes. Enable video encoding when exact boundaries are required.", "muted")
+        note = self.label("快速截取受关键帧限制。精确截取按需重编码边界，压缩时已按 A/B 截取。", "Fast trimming is limited by keyframes. Precise trim encodes boundaries as needed. Compression already trims to A/B.", "muted")
         note.setWordWrap(True)
         trim.addWidget(note)
         trim.addStretch()
@@ -666,19 +766,12 @@ class MainWindow(QMainWindow):
         self.summary.setWordWrap(True)
         self.summary.setObjectName("muted")
         right_layout.addWidget(self.summary)
-        self.log_view = QPlainTextEdit()
-        self.log_view.setReadOnly(True)
-        self.log_view.setMaximumBlockCount(1200)
-        self.log_view.setMaximumHeight(135)
-        self.log_view.hide()
-        root.addWidget(self.log_view)
         output_row = QHBoxLayout()
         output_row.addWidget(self.label("输出位置", "Output"))
         self.output_dir = QLineEdit(self.store.data.get("output_dir", ""))
         self.bind(self.output_dir, "默认：原视频所在目录（可在设置中启用任务文件夹）", "Default: beside the source (task folders optional in Settings)", "setPlaceholderText")
         output_row.addWidget(self.output_dir, 1)
         output_row.addWidget(self.button("浏览…", "Browse…", self.browse_output))
-        output_row.addWidget(self.button("日志", "Log", lambda: self.log_view.setVisible(not self.log_view.isVisible())))
         root.addLayout(output_row)
         footer = QHBoxLayout()
         progress_box = QVBoxLayout()
@@ -701,6 +794,7 @@ class MainWindow(QMainWindow):
         self.compress.toggled.connect(self.controls_changed)
         self.advanced.toggled.connect(self.controls_changed)
         self.clip.toggled.connect(self.controls_changed)
+        self.precise_trim.toggled.connect(self.controls_changed)
         self.split.toggled.connect(self.controls_changed)
         self.split_mode.currentIndexChanged.connect(self.controls_changed)
         self.audio_mode.currentIndexChanged.connect(self.controls_changed)
@@ -712,6 +806,7 @@ class MainWindow(QMainWindow):
             "color_range": self.color, "advanced": self.advanced, "audio_mode": self.audio_mode,
             "audio_bitrate": self.audio_bitrate, "audio_track": self.audio_track, "container": self.container,
             "subtitles": self.subtitles, "clip": self.clip, "clip_start": self.clip_start, "clip_end": self.clip_end,
+            "precise_trim": self.precise_trim, "allow_trim_reencode": self.allow_trim_reencode,
             "split": self.split, "split_mode": self.split_mode, "split_count": self.split_count,
             "split_duration": self.split_duration, "split_size_mb": self.split_size, "size_safe": self.size_safe,
         }
@@ -731,6 +826,12 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(t("帧渡视频工具", "ZhenDu Video Tools") + " " + __version__)
         for widget, method, chinese, english in self.bindings:
             getattr(widget, method)(t(chinese, english))
+        column_minimum = max(223, *(bar.minimumSize().width() for bar in self.task_toolbars))
+        for column in (0, 1):
+            self.source_task_grid.setColumnMinimumWidth(column, column_minimum)
+        self.splitter.widget(0).setMinimumWidth(2 * column_minimum + self.source_task_grid.horizontalSpacing())
+        minimum_width = sum(self.splitter.widget(i).minimumWidth() for i in range(3))
+        self.setMinimumWidth(max(1180, minimum_width + 2 * self.splitter.handleWidth() + 36))
         for widget, choices in self.combos:
             with QSignalBlocker(widget):
                 for index, (_, chinese, english) in enumerate(choices):
@@ -764,33 +865,52 @@ class MainWindow(QMainWindow):
             self.preset_combo.setCurrentIndex(index)
 
     def add_sync_option(self, layout, group):
-        check = self.check("同步配置", "Sync settings")
-        check.setChecked(self.store.data["sync_settings"][group])
-        check.toggled.connect(lambda enabled, key=group: self.sync_changed(key, enabled))
-        self.sync_checks[group] = check
-        layout.addWidget(check)
+        labels = {"compression": ("同步压缩配置", "Sync compression settings"),
+                  "clip": ("同步截取配置", "Sync trim settings"),
+                  "split": ("同步分割配置", "Sync split settings")}
+        button = self.button(*labels[group], lambda: self.sync_checked(group))
+        self.sync_buttons[group] = button
+        layout.addWidget(button)
+
+    def checked_sources(self):
+        return [path for path, item in self.files.items() if item.checkState(0) == Qt.CheckState.Checked]
 
     def update_sync_ui(self):
-        for check in self.sync_checks.values():
-            check.setVisible(len(self.files) > 1)
-            check.setToolTip(t("开启：本页配置应用于全部素材。关闭：仅编辑当前素材，切换后保留。",
-                               "On: apply this page to all sources. Off: edit and remember each source separately."))
+        targets = any(path != self.active_source for path in self.checked_sources())
+        for button in self.sync_buttons.values():
+            button.setVisible(len(self.files) > 1)
+            button.setEnabled(bool(self.active_source) and targets)
+            button.setToolTip(t("将当前素材的本页配置复制给其他已勾选的素材。",
+                                "Copy this tab's settings to the other checked sources."))
         self.config_target.setText(t("设置对象：{name}", "Editing: {name}", name=Path(self.active_source).name)
                                    if self.active_source else t("添加素材后可分别配置", "Add sources to configure them individually"))
         self.config_target.setToolTip(self.active_source)
 
-    def sync_changed(self, group, enabled):
-        if self._loading_settings or not hasattr(self, "source_settings"):
+    def sync_checked(self, group):
+        if self._loading_settings or not self.active_source:
             return
         values = self.editor_values()
-        self.source_settings.update(self.active_source, values)
-        self.source_settings.set_sync(group, enabled, values)
-        self.store.data["sync_settings"] = dict(self.source_settings.sync)
-        try:
-            self.store.save()
-        except OSError as error:
-            error_message(self, error)
-        self.update_sync_ui()
+        paths = [path for path in self.checked_sources() if path != self.active_source]
+        if group == "clip" and values["clip"]:
+            try:
+                trim = config_from_draft(dict(values, split=False))
+            except UserError as error:
+                error_message(self, error)
+                return
+            valid = []
+            for path in paths:
+                info = self.media_infos.get(path)
+                try:
+                    if info:
+                        trim.bounds(info.duration)
+                except UserError:
+                    self.append_log(t("跳过 {name}：截取范围超出视频时长。",
+                                      "Skipped {name}: trim range is outside the video.", name=Path(path).name))
+                else:
+                    valid.append(path)
+            paths = valid
+        self.source_settings.apply_group(group, values, paths)
+        self.append_log(t("已同步配置到 {n} 个勾选的视频。", "Settings synced to {n} checked videos.", n=len(paths)))
 
     def editor_values(self):
         values = {}
@@ -853,6 +973,9 @@ class MainWindow(QMainWindow):
         self.zero_hint.setVisible(self.advanced.isChecked())
         self.audio_bitrate.setEnabled(self.audio_mode.currentData() == "encode")
         self.clip_start.setEnabled(self.clip.isChecked())
+        precise_available = self.clip.isChecked() and not self.compress.isChecked()
+        self.precise_trim.setEnabled(precise_available)
+        self.allow_trim_reencode.setEnabled(precise_available and self.precise_trim.isChecked())
         self.clip_end.setEnabled(self.clip.isChecked())
         self.split_mode.setEnabled(self.split.isChecked())
         mode = self.split_mode.currentData()
@@ -864,7 +987,12 @@ class MainWindow(QMainWindow):
         self.split_duration.setEnabled(self.split.isChecked() and mode == "duration")
         self.split_size.setEnabled(self.split.isChecked() and mode == "size")
         self.size_safe.setEnabled(self.split.isChecked() and mode == "size")
-        parts = [t("视频重编码", "Video encoding") if self.compress.isChecked() else t("视频流复制 · 无重新编码", "Video stream copy · no re-encoding")]
+        if self.compress.isChecked():
+            parts = [t("视频重编码", "Video encoding")]
+        elif precise_available and self.precise_trim.isChecked():
+            parts = [t("精确截取 · 按需重编码", "Precise trim · encode as needed")]
+        else:
+            parts = [t("视频流复制 · 无重新编码", "Video stream copy · no re-encoding")]
         if self.clip.isChecked():
             parts.append(t("先截取 A/B", "Trim A/B first"))
         if self.split.isChecked():
@@ -929,6 +1057,7 @@ class MainWindow(QMainWindow):
             self.files[source] = item
             self.source_settings.add(source, initial if not first else None)
             self.file_tree.addTopLevelItem(item)
+            self.set_media_row(item, source)
             first = first or item
         if first:
             self.file_tree.setCurrentItem(first)
@@ -947,17 +1076,18 @@ class MainWindow(QMainWindow):
             self.file_tree.takeTopLevelItem(self.file_tree.indexOfTopLevelItem(item))
             self.files.pop(source, None)
             self.source_settings.sources.pop(source, None)
-            self.media_infos.pop(source, None)
+            self.release_media(source)
         self._loading_settings = False
         if not self.files:
             if not self.previewing_result:
                 self.player.clear()
-                self.current_path = ""
+                previous_path, self.current_path = self.current_path, ""
+                self.release_media(previous_path)
                 self.source_title.setText(t("预览", "Preview"))
                 self.info_label.clear()
             self.active_source = ""
             self._source_preview_path = ""
-            self.apply_values(self.source_settings.blank())
+            self.apply_values(self.source_settings.defaults)
         elif self.active_source not in self.files:
             item = self.file_tree.currentItem() or next(iter(self.files.values()))
             self.file_tree.setCurrentItem(item)
@@ -982,6 +1112,7 @@ class MainWindow(QMainWindow):
             self.files[source] = item
             self.source_settings.add(source, draft_from_config(job["task"].config))
             self.file_tree.addTopLevelItem(item)
+            self.set_media_row(item, source)
         item = self.files[source]
         item.setCheckState(0, Qt.CheckState.Unchecked)
         item.setForeground(0, QBrush(QColor("#ff928a")) if failed else QBrush())
@@ -1010,25 +1141,86 @@ class MainWindow(QMainWindow):
         if not result and path in self.files:
             self.active_source = path
             self.apply_values(self.source_settings.get(path))
+        previous_path = self.current_path
         self.current_path = path
+        self.release_media(previous_path)
         self.update_preview_title()
         self.info_label.setText(t("读取媒体信息…", "Reading media information…"))
         self.update_sync_ui()
         self.player.set_editing_enabled(not result)
         self.player.load(path)
-        if path in self.probes:
+        if info := self.media_infos.get(path):
+            self.update_preview_info(info)
+        self.queue_media_probe(path)
+
+    def release_media(self, path):
+        if path not in self.files and path not in self.task_media_rows and path not in self.output_media_rows and path != self.current_path:
+            self.media_infos.pop(path, None)
+            self.media_covers.pop(path, None)
+
+    def set_media_row(self, item, path, *, task=False):
+        item.setData(0, MEDIA_PATH, path)
+        if task:
+            self.task_media_rows.setdefault(path, []).append(item)
+        if info := self.media_infos.get(path):
+            self.set_media_details(item, info)
+        else:
+            try:
+                item.setData(0, MEDIA_DETAILS, format_size(Path(path).stat().st_size))
+            except OSError:
+                pass
+        if icon := self.media_covers.get(path):
+            item.setIcon(0, icon)
+        self.queue_media_probe(path)
+
+    def set_media_details(self, item, info):
+        duration = time_text(info.duration).split(".")[0].removeprefix("00:")
+        details = f"{info.width}×{info.height}  ·  {duration}  ·  {format_size(info.size)}"
+        item.setData(0, MEDIA_DETAILS, details)
+        if item.treeWidget() != self.task_tree:
+            previous = item.toolTip(0).partition("\n")[2]
+            item.setToolTip(0, "\n".join(filter(None, (info.path, details, previous))))
+
+    def media_rows(self, path):
+        if path in self.files:
+            yield self.files[path]
+        yield from self.task_media_rows.get(path, ())
+        if path in self.output_media_rows:
+            yield self.output_media_rows[path]
+
+    def queue_media_probe(self, path):
+        if path in self.probes or path in self.media_infos:
             return
         task = ProbeTask(path, self.cache)
         task.signals.ready.connect(self.probe_ready)
         task.signals.failed.connect(self.probe_failed)
+        task.signals.cover.connect(self.probe_cover)
+        task.signals.finished.connect(self.probe_finished)
         self.probes[path] = task
-        self.pool.start(task)
+        self.pool.start(task, 1 if path == self.current_path else 0)
+
+    def probe_cover(self, path, data):
+        pixmap = QPixmap()
+        if pixmap.loadFromData(data):
+            icon = QIcon(pixmap)
+            self.media_covers[path] = icon
+            for item in self.media_rows(path):
+                item.setIcon(0, icon)
+
+    def probe_finished(self, path):
+        self.probes.pop(path, None)
+        self.release_media(path)
 
     def probe_ready(self, path, info):
         self.media_infos[path] = info
-        self.probes.pop(path, None)
-        if path != self.current_path:
-            return
+        for item in self.media_rows(path):
+            self.set_media_details(item, info)
+            if item.treeWidget() == self.task_tree:
+                self.update_job_item(self.jobs[item.data(0, Qt.ItemDataRole.UserRole)])
+        if path == self.current_path:
+            self.update_preview_info(info)
+
+    def update_preview_info(self, info):
         self.info_label.setText(f"{info.width} × {info.height}  ·  {info.fps:.3f} fps  ·  {time_text(info.duration)}  ·  {info.size / 1024**2:.1f} MiB  ·  {info.video_codec.upper()}")
         if self.previewing_result:
             return
@@ -1051,8 +1243,7 @@ class MainWindow(QMainWindow):
         self.range_changed()
 
     def probe_failed(self, path, message):
-        self.probes.pop(path, None)
-        self.append_log(message)
+        self.append_log(f"{Path(path).name} · {message}")
         if path == self.current_path:
             self.info_label.setText(t("媒体信息读取失败，查看日志。", "Unable to read media information; see the log."))
 
@@ -1098,7 +1289,7 @@ class MainWindow(QMainWindow):
 
     def start_processing(self):
         try:
-            sources = [path for path, item in self.files.items() if item.checkState(0) == Qt.CheckState.Checked]
+            sources = self.checked_sources()
             if not sources:
                 raise UserError("请添加并勾选要处理的视频。", "Add and check the videos to process.")
             self.editor_changed()
@@ -1140,8 +1331,9 @@ class MainWindow(QMainWindow):
             item.setData(0, Qt.ItemDataRole.UserRole, task.identifier)
             item.setToolTip(0, task.source)
             self.task_tree.addTopLevelItem(item)
+            self.set_media_row(item, task.source, task=True)
             self.jobs[task.identifier] = {"task": task, "item": item, "status": "queued", "fraction": 0.0, "result": None,
-                                          "output_size": 0, "live_parts": {}}
+                                          "output_size": 0, "part_sizes": {}}
             self.batch_ids.append(task.identifier)
             self.update_job_item(self.jobs[task.identifier])
             self.task_queue.put(task)
@@ -1188,7 +1380,7 @@ class MainWindow(QMainWindow):
         if "output_size" in data:
             job["output_size"] = data["output_size"]
         if "part_sizes" in data:
-            self.update_live_parts(identifier, data["part_sizes"])
+            job["part_sizes"] = dict(data["part_sizes"])
         self.update_job_item(job)
         self.update_batch_progress()
         speed = data.get("speed", "")
@@ -1199,23 +1391,12 @@ class MainWindow(QMainWindow):
         if not job:
             return
         job.update(status="complete", fraction=1.0, result=result, output_size=result.output_size, part_sizes={})
-        job["item"].takeChildren()
-        job["live_parts"] = {}
         self.update_batch_progress()
         for path in result.outputs:
-            child = QTreeWidgetItem([Path(path).name, "", ""])
-            child.setData(0, Qt.ItemDataRole.UserRole, identifier)
-            child.setData(0, Qt.ItemDataRole.UserRole + 1, path)
-            child.setToolTip(0, path)
             try:
-                size = Path(path).stat().st_size
-                job["part_sizes"][Path(path).name] = size
-                child.setText(3, format_size(size))
-                child.setToolTip(3, t("{n:,} 字节", "{n:,} bytes", n=size))
+                job["part_sizes"][Path(path).name] = Path(path).stat().st_size
             except OSError:
-                child.setText(3, "—")
-            job["item"].addChild(child)
-        job["item"].setExpanded(True)
+                pass
         self.update_job_item(job)
         self.refresh_result_actions()
         self.finish_source(identifier)
@@ -1225,35 +1406,13 @@ class MainWindow(QMainWindow):
         job = self.jobs.get(identifier)
         if not job:
             return
-        job.update(status="cancelled" if cancelled else "error", fraction=1.0, error=message)
-        job["item"].takeChildren()
-        job["live_parts"] = {}
+        job.update(status="cancelled" if cancelled else "error", fraction=1.0, error=message, part_sizes={})
         self.update_batch_progress()
         job["item"].setToolTip(1, message)
         self.update_job_item(job)
         self.refresh_result_actions()
         self.finish_source(identifier)
         self.append_log(message)
-
-    def update_live_parts(self, identifier, sizes):
-        job = self.jobs[identifier]
-        rows = job["live_parts"]
-        had_rows = bool(rows)
-        job["part_sizes"] = dict(sizes)
-        for name in list(rows):
-            if name not in sizes:
-                child = rows.pop(name)
-                job["item"].takeChild(job["item"].indexOfChild(child))
-        for name, size in sizes.items():
-            if name not in rows:
-                child = QTreeWidgetItem([name, "", "", ""])
-                child.setData(0, Qt.ItemDataRole.UserRole, identifier)
-                job["item"].addChild(child)
-                rows[name] = child
-            rows[name].setText(3, format_size(size))
-            rows[name].setToolTip(3, t("写入中：{n:,} 字节，封装完成后可能调整。", "Writing: {n:,} bytes. May change until finalization.", n=size))
-        if sizes and not had_rows:
-            job["item"].setExpanded(True)
 
     def update_job_item(self, job):
         labels = {"queued": ("排队", "Queued"), "running": ("处理中", "Running"), "complete": ("完成", "Complete"), "error": ("失败", "Failed"), "cancelled": ("已取消", "Cancelled")}
@@ -1279,15 +1438,32 @@ class MainWindow(QMainWindow):
             job["item"].setToolTip(3, tooltip)
         else:
             job["item"].setToolTip(3, t("未保留成功输出；处理中曾写入 {size}。", "No successful output retained; {size} was written during processing.", size=format_size(size)) if size else "")
-        for index in range(job["item"].childCount()):
-            job["item"].child(index).setText(1, t("输出文件", "Output file") if job["status"] == "complete" else t("写入中", "Writing"))
+        row = job["item"]
+        fields = [row.text(column) for column in (1, 2) if row.text(column) != "—"]
+        count = len(job["result"].outputs) if job["result"] else len(job["part_sizes"])
+        parts = t("{n} 个", "{n} files", n=count) if count > 1 else ""
+        size_text = t("输出 {size}", "Out {size}", size=row.text(3)) if visible else ""
+        row.setData(0, TASK_DETAILS, " · ".join(fields))
+        row.setData(0, TASK_OUTPUT, " · ".join(filter(None, (size_text, parts))))
+        row.setToolTip(0, "\n".join(value for value in (
+            job["task"].source, row.data(0, MEDIA_DETAILS), parts, row.toolTip(1), row.toolTip(3)) if value))
+        if self.output_dialog and self.output_dialog.job is job:
+            self.refresh_task_details()
+        if row.isSelected():
+            self.update_details_action()
 
     def clear_task_list(self):
         if self.tasks_active():
             return
+        if self.output_dialog:
+            self.output_dialog.close()
         self.jobs.clear()
         self.batch_ids.clear()
+        paths = list(self.task_media_rows)
+        self.task_media_rows.clear()
         self.task_tree.clear()
+        for path in paths:
+            self.release_media(path)
         self.progress_bar.setValue(0)
         self.progress_label.setText(t("准备就绪 · 勾选素材后开始处理", "Ready · check sources and start processing"))
         self.refresh_result_actions()
@@ -1328,15 +1504,14 @@ class MainWindow(QMainWindow):
             job = self.jobs.get(item.data(0, Qt.ItemDataRole.UserRole))
             if not job or job["status"] != "complete" or not job["result"]:
                 continue
-            output = item.data(0, Qt.ItemDataRole.UserRole + 1)
-            paths.extend([output] if output else job["result"].outputs)
-        # Parent + child selection must not copy the same file twice.
+            paths.extend(job["result"].outputs)
         return list(dict.fromkeys(paths))
 
     def refresh_result_actions(self):
         if not hasattr(self, "cancel_button"):
             return
         selected = self.result_paths()
+        self.update_details_action()
         self.copy_result_button.setEnabled(bool(selected))
         self.open_video_button.setEnabled(bool(selected))
         self.preview_result_button.setEnabled(bool(selected))
@@ -1395,16 +1570,137 @@ class MainWindow(QMainWindow):
 
     def open_result(self):
         if path := self.choose_result():
-            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).resolve()))):
-                error_message(self, UserError("无法打开视频，请检查系统的默认视频播放器。", "Unable to open the video. Check the default video player in Windows."))
+            self.open_path(path)
+
+    def open_path(self, path):
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).resolve()))):
+            error_message(self, UserError("无法打开视频，请检查系统的默认视频播放器。", "Unable to open the video. Check the default video player in Windows."))
 
     def preview_result(self):
         if path := self.choose_result(preview=True):
-            self.load_preview(path, result=True)
+            self.preview_path(path)
+
+    def preview_path(self, path):
+        if not Path(path).is_file():
+            error_message(self, UserError("文件已移动或删除：{path}", "File was moved or deleted: {path}", path=path))
+            return
+        if self.output_dialog:
+            self.output_dialog.close()
+        self.load_preview(path, result=True)
+
+    def selected_task(self):
+        selected = self.task_tree.selectedItems()
+        return self.jobs.get(selected[0].data(0, Qt.ItemDataRole.UserRole)) if len(selected) == 1 else None
+
+    def update_details_action(self):
+        job = self.selected_task()
+        self.task_details_button.setEnabled(bool(job and (job["result"] or job["task"].config.split)))
+
+    def show_task_details(self, job=None):
+        job = job if isinstance(job, dict) else self.selected_task()
+        if not job or not (job["result"] or job["task"].config.split):
+            return
+        if self.output_dialog:
+            self.output_dialog.close()
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setWindowTitle(t("任务详情", "Task details"))
+        dialog.resize(690, 485)
+        dialog.job = job
+        layout = QVBoxLayout(dialog)
+        source_name = QLabel(Path(job["task"].source).name)
+        source_name.setObjectName("section")
+        source_name.setWordWrap(True)
+        layout.addWidget(source_name)
+        dialog.summary = QLabel()
+        layout.addWidget(dialog.summary)
+        dialog.tree = QTreeWidget()
+        dialog.tree.setHeaderHidden(True)
+        dialog.tree.setRootIsDecorated(False)
+        dialog.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        dialog.tree.setItemDelegate(MediaRowDelegate(dialog.tree))
+        layout.addWidget(dialog.tree, 1)
+        dialog.path = QLineEdit()
+        dialog.path.setReadOnly(True)
+        dialog.path.setPlaceholderText(t("选中成品后可复制完整路径", "Select an output to copy its full path"))
+        layout.addWidget(dialog.path)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        dialog.copy = actions.addButton(t("复制文件", "Copy files"), QDialogButtonBox.ButtonRole.ActionRole)
+        dialog.open_video = actions.addButton(t("打开视频", "Open video"), QDialogButtonBox.ButtonRole.ActionRole)
+        dialog.preview = actions.addButton(t("预览", "Preview"), QDialogButtonBox.ButtonRole.ActionRole)
+        layout.addWidget(actions)
+        actions.rejected.connect(dialog.close)
+
+        def selection():
+            return [item.data(0, MEDIA_PATH) for item in dialog.tree.selectedItems() if item.data(0, MEDIA_PATH)]
+
+        def enable_actions():
+            paths = selection()
+            dialog.copy.setEnabled(bool(paths))
+            dialog.open_video.setEnabled(len(paths) == 1)
+            dialog.preview.setEnabled(len(paths) == 1)
+            dialog.path.setText(paths[0] if len(paths) == 1 else "")
+            dialog.path.setCursorPosition(0)
+
+        dialog.tree.itemSelectionChanged.connect(enable_actions)
+        dialog.copy.clicked.connect(lambda: self.copy_result_files(selection()))
+        dialog.open_video.clicked.connect(lambda: self.open_path(selection()[0]))
+        dialog.preview.clicked.connect(lambda: self.preview_path(selection()[0]))
+        dialog.tree.itemDoubleClicked.connect(lambda item, _: self.preview_path(item.data(0, MEDIA_PATH)) if item.data(0, MEDIA_PATH) else None)
+        shortcut = QShortcut(QKeySequence.StandardKey.Copy, dialog.tree)
+        shortcut.activated.connect(lambda: self.copy_result_files(selection()))
+        dialog.finished.connect(self.close_task_details)
+        self.output_dialog = dialog
+        self.refresh_task_details()
+        if dialog.tree.topLevelItemCount():
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        enable_actions()
+        dialog.show()
+
+    def close_task_details(self):
+        self.output_dialog = None
+        paths = list(self.output_media_rows)
+        self.output_media_rows.clear()
+        for path in paths:
+            self.release_media(path)
+
+    def refresh_task_details(self):
+        dialog = self.output_dialog
+        job = dialog.job
+        dialog.summary.setText(" · ".join(filter(None, (job["item"].data(0, TASK_DETAILS), job["item"].data(0, TASK_OUTPUT)))))
+        if job["result"]:
+            if self.output_media_rows:
+                return
+            dialog.tree.clear()
+            for path in job["result"].outputs:
+                item = QTreeWidgetItem([Path(path).name])
+                item.setToolTip(0, path)
+                dialog.tree.addTopLevelItem(item)
+                self.output_media_rows[path] = item
+                self.set_media_row(item, path)
+            if dialog.tree.topLevelItemCount():
+                dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            return
+        sizes = job["part_sizes"]
+        if getattr(dialog, "live_sizes", None) == sizes:
+            return
+        dialog.live_sizes = dict(sizes)
+        dialog.tree.clear()
+        if job["status"] in {"queued", "running"}:
+            for name, size in sizes.items():
+                item = QTreeWidgetItem([name])
+                item.setData(0, TASK_DETAILS, format_size(size))
+                dialog.tree.addTopLevelItem(item)
 
     def activate_result(self, item, column=0):
-        if item.data(0, Qt.ItemDataRole.UserRole + 1):
-            self.preview_result()
+        job = self.jobs.get(item.data(0, Qt.ItemDataRole.UserRole))
+        if job and job["result"]:
+            outputs = job["result"].outputs
+            if len(outputs) > 1:
+                self.show_task_details(job)
+            elif outputs:
+                self.preview_path(outputs[0])
 
     def result_menu(self, point):
         item = self.task_tree.itemAt(point)
@@ -1412,16 +1708,18 @@ class MainWindow(QMainWindow):
             return
         if not item.isSelected():
             self.task_tree.setCurrentItem(item)
-        if not self.result_paths():
-            return
         menu = self.create_result_menu()
+        menu.actions()[0].setEnabled(self.task_details_button.isEnabled())
+        for action in menu.actions()[1:4]:
+            action.setEnabled(bool(self.result_paths()))
         menu.exec(self.task_tree.viewport().mapToGlobal(point))
         menu.deleteLater()
 
     def create_result_menu(self):
         menu = QMenu(self)
         menu.setStyleSheet(STYLE)
-        for chinese, english, callback in (("复制文件", "Copy files", self.copy_selected_results),
+        for chinese, english, callback in (("详情", "Details", self.show_task_details),
+                                           ("复制文件", "Copy files", self.copy_selected_results),
                                            ("打开视频", "Open video", self.open_result),
                                            ("预览", "Preview", self.preview_result),
                                            ("打开输出", "Open output", self.open_output)):
@@ -1460,7 +1758,8 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(self.output_dir.text()))
 
     def append_log(self, message):
-        self.log_view.appendPlainText(str(message))
+        stamp = datetime.now().strftime("[%H:%M:%S]")
+        self.log_view.appendPlainText("\n".join(f"{stamp} {line}" for line in str(message).splitlines() or [""]))
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls() and any(url.isLocalFile() for url in event.mimeData().urls()):

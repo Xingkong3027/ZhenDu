@@ -1,5 +1,5 @@
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 import json
 import math
@@ -17,6 +17,7 @@ from .media import ProbeCache, number, probe, video_span
 from .paths import config_root, media_binary
 from .output_sizes import OutputSizes
 from .process import Runner
+from .precise_trim import prepare_trim
 
 
 @dataclass
@@ -200,12 +201,14 @@ class Engine:
     def input_args(self, source, start=0.0):
         return (["-ss", f"{start:.6f}"] if start > 0 else []) + ["-i", str(source)]
 
-    def single_or_timed(self, source, config, info, stage_dir, extension, start, length):
+    def single_or_timed(self, source, config, info, stage_dir, extension, start, length, stem=None, tag=None):
         args = self.base() + self.input_args(source, start) + encoding_args(config, info, extension, self.available)
+        if tag and extension in {".mp4", ".mov", ".m4v"}:
+            args += ["-tag:v", tag]
         args += ["-t", f"{length:.6f}"]
         if not config.compress:
             args += ["-avoid_negative_ts", "make_zero"]
-        stem = safe_name(Path(source).stem)
+        stem = stem or safe_name(Path(source).stem)
         if not config.split:
             output = stage_dir / (stem + extension)
             if extension in {".mp4", ".mov", ".m4v"}:
@@ -268,8 +271,8 @@ class Engine:
                 self.emit(base + 0.15 * min(total / max(info.size, 1), 1), t("分析大小分割点", "Analyzing size boundaries"))
         return [value for value in cuts if 0.02 < value < info.duration - 0.02]
 
-    def size_copy(self, source, config, info, stage_dir, extension, start, length):
-        original_stem = safe_name(Path(source).stem)
+    def size_copy(self, source, config, info, stage_dir, extension, start, length, stem=None, tag=None):
+        original_stem = stem or safe_name(Path(source).stem)
         scan_source, scan_info = source, info
         scan_base = 0.0
         if config.clip:
@@ -287,6 +290,8 @@ class Engine:
         target = int(config.split_size_mb * 1024**2)
         cuts = self.scan_cuts(scan_source, scan_info, target, config.size_safe, scan_base)
         args = self.base() + ["-i", str(scan_source)] + encoding_args(config, scan_info, extension)
+        if tag and extension in {".mp4", ".mov", ".m4v"}:
+            args += ["-tag:v", tag]
         pattern = stage_dir / (original_stem + "_part%03d" + extension)
         if cuts:
             args += ["-f", "segment", "-segment_times", ",".join(f"{value:.6f}" for value in cuts), "-reset_timestamps", "1",
@@ -380,6 +385,48 @@ class Engine:
                 raise
             return [future.result() for future in futures]
 
+    def precise_outputs(self, source, config, info, stage, extension, start, end):
+        video, first, length, mode = prepare_trim(self, source, config, info, stage, start, end, extension)
+        label = {"copy": t("精确流复制", "Precise stream copy"),
+                 "smart": t("仅重编码边界", "Boundary-only encoding"),
+                 "encode": t("所选区间已重编码", "Selected range re-encoded")}[mode]
+        self.log(label)
+        stem = safe_name(source.stem)
+        output = video.parent / ("range" + extension) if config.split else stage / (stem + extension)
+        audio_tracks = info.audio if config.audio_track < 0 else info.audio[config.audio_track:config.audio_track + 1]
+        audio = None
+        if audio_tracks and config.audio_mode != "none":
+            audio = video.parent / "audio.mka"
+            selector = "0:a" if config.audio_track < 0 else f"0:a:{config.audio_track}"
+            seek = ["-ss", f"{first:.9f}"]
+            args = self.base() + (seek if config.audio_mode == "encode" else []) + ["-i", str(source)]
+            args += ([] if config.audio_mode == "encode" else seek) + ["-map", selector, "-vn", "-sn"]
+            args += ["-c:a", "copy"] if config.audio_mode == "copy" else [
+                "-c:a", "libopus" if extension == ".webm" else "aac", "-b:a", f"{config.audio_bitrate}k"]
+            self.run_ffmpeg(args + ["-t", f"{length:.9f}", "-avoid_negative_ts", "disabled", str(audio)],
+                            length, base=0.35, span=0.15, stage=t("对齐截取音频", "Aligning trimmed audio"))
+        args = self.base() + ["-i", str(video), "-i", str(source)]
+        if audio:
+            args += ["-i", str(audio)]
+        args += ["-map", "0:v:0"]
+        if audio:
+            args += ["-map", "2:a?"]
+        args += ["-map_metadata", "1", "-map_chapters", "-1", "-c", "copy"]
+        if mode == "smart":
+            args += ["-tag:v", "avc3"]
+        self.run_ffmpeg(args + [str(output)], length, base=0.35, span=0.30, stage=label)
+        for _ in self.runner.lines([media_binary("ffmpeg.exe"), "-v", "error", "-xerror", "-i", str(output),
+                                    "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "null", "-"]):
+            pass
+        if not config.split:
+            return [output], mode
+        trimmed = probe(output, self.runner)
+        remaining = replace(config, clip=False, precise_trim=False, audio_mode="none" if config.audio_mode == "none" else "copy",
+                            audio_track=-1)
+        process = self.size_copy if config.split_mode == "size" else self.single_or_timed
+        return process(output, remaining, trimmed, stage, extension, 0, trimmed.duration, stem,
+                       "avc3" if mode == "smart" else None), mode
+
     def process(self, source, config, output_root=None, *, task_subfolders=False, history_root=None):
         config = JobConfig.from_dict(asdict(config))
         source = Path(source).resolve()
@@ -403,13 +450,21 @@ class Engine:
         self.commands = []
         published = []
         try:
-            if config.split and config.split_mode == "size":
+            trim_mode = None
+            if config.clip and not config.compress and config.precise_trim:
+                outputs, trim_mode = self.precise_outputs(source, config, info, stage_dir, extension, start, end)
+            elif config.split and config.split_mode == "size":
                 outputs = self.size_encode(source, config, info, stage_dir, extension, start, end - start) if config.compress else self.size_copy(source, config, info, stage_dir, extension, start, end - start)
             else:
                 outputs = self.single_or_timed(source, config, info, stage_dir, extension, start, end - start)
             if not outputs:
                 raise UserError("没有生成输出视频。", "No output video was created.")
             verified = self.verify_outputs(outputs)
+            if trim_mode and config.split:
+                for output in outputs:
+                    for _ in self.runner.lines([media_binary("ffmpeg.exe"), "-v", "error", "-xerror", "-i", str(output),
+                                               "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "null", "-"]):
+                        pass
             self.runner.check()
             for output, details in zip(outputs, verified):
                 self.runner.check()
@@ -423,6 +478,8 @@ class Engine:
             record = {"app": "ZhenDu", "input": str(source), "settings": asdict(config), "task_subfolders": task_subfolders,
                       "output_directory": str(directory), "requested_range": [start, end], "outputs": verified,
                       "elapsed_seconds": elapsed, "commands": self.commands}
+            if trim_mode:
+                record["precise_trim_mode"] = trim_mode
             try:
                 atomic_json(manifest, record)
             except OSError as error:

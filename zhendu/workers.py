@@ -7,12 +7,15 @@ from PySide6.QtCore import QObject, QRunnable, QThread, Signal
 from .config import JobConfig
 from .engine import Engine
 from .language import UserError, t
+from .media import cover_frame
 from .process import Cancelled, Runner
 
 
 class ProbeSignals(QObject):
     ready = Signal(str, object)
     failed = Signal(str, str)
+    cover = Signal(str, bytes)
+    finished = Signal(str)
 
 
 class ProbeTask(QRunnable):
@@ -24,11 +27,16 @@ class ProbeTask(QRunnable):
 
     def run(self):
         try:
-            self.signals.ready.emit(self.path, self.cache.get(self.path, self.runner))
+            info = self.cache.get(self.path, self.runner)
+            self.signals.ready.emit(self.path, info)
+            if image := cover_frame(info, self.runner):
+                self.signals.cover.emit(self.path, image)
         except Cancelled:
             pass
         except Exception as error:
             self.signals.failed.emit(self.path, error.localized() if isinstance(error, UserError) else str(error))
+        finally:
+            self.signals.finished.emit(self.path)
 
 
 @dataclass

@@ -81,6 +81,28 @@ class ProbeCache:
         return info
 
 
+def cover_frame(info, runner):
+    attached = [stream["index"] for stream in info.raw.get("streams", [])
+                if stream.get("codec_type") == "video" and stream.get("disposition", {}).get("attached_pic")]
+    duration = info.video_duration or info.duration
+    candidates = [(index, []) for index in attached]
+    if duration > 0.2:
+        candidates.append((info.video_index, ["-ss", str(3 if duration > 3.2 else duration / 2)]))
+    candidates.append((info.video_index, []))
+    for index, seek in candidates:
+        try:
+            image = runner.capture([media_binary("ffmpeg.exe"), "-v", "error", "-threads", "1", *seek,
+                                    "-i", info.path, "-map", f"0:{index}",
+                                    "-filter_threads", "1", "-vf", "scale=160:96:force_original_aspect_ratio=decrease",
+                                    "-frames:v", "1", "-c:v", "mjpeg", "-threads", "1",
+                                    "-f", "image2pipe", "pipe:1"], timeout=8, binary=True)
+        except (OSError, RuntimeError, TimeoutError):
+            continue
+        if image:
+            return image
+    return b""
+
+
 def video_span(path, runner):
     args = [media_binary("ffprobe.exe"), "-v", "error", "-select_streams", "v:0", "-show_packets",
             "-show_entries", "packet=pts_time,duration_time", "-of", "compact=p=0:nk=0", str(path)]

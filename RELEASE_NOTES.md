@@ -1,29 +1,17 @@
 ## 简体中文
 
-帧渡 **2.1.3** 缩短了多段任务的校验时间。每段继续执行原有的 `ffprobe` 检查，最多同时检查 4 段。全部通过后按原顺序发布，校验失败或取消时清理本任务的临时输出。
+- 素材和任务队列并排显示封面、分辨率、时长、大小和路径。没有内嵌封面时取约第 3 秒的画面。分割任务在主列表只占一行，通过「详情」查看、预览、打开或复制单段成品。
+- 常驻日志为每条消息显示本地时间。横向和纵向滚动条均适配深色主题。
+- 压缩、截取、分割配置分别通过按钮一次性同步到已勾选的目标视频。
+- 关闭压缩后可选精确截取。兼容的 H.264 MP4 优先复制区间主体并按需重编码边界。完整重编码兜底需单独允许。
 
-在 Ryzen 5 3500X 的 Windows 电脑上，用同一份 318 MiB MP4、同一个 FFmpeg 和相同的流复制参数，交替运行串行和并行版本各 5 次。以下为中位数。
-
-| 任务 | 串行 → 并行总耗时 | 总耗时减少 | 仅校验耗时 |
-| --- | ---: | ---: | ---: |
-| 切 20 段 | 3.12 → 1.87 秒 | 40% | 2.21 → 0.98 秒 |
-| 切 60 段 | 6.76 → 3.42 秒 | 49% | 6.13 → 2.61 秒 |
-
-两种段数各抽验了一整批输出，串行版、并行版与直接运行 FFmpeg 的成品 SHA-256 一致。
-
-下载 **`ZhenDu-2.1.3-windows-x64-portable.zip`**，完整解压后运行 `ZhenDu.exe`。便携版包含简体中文与 English。
+下载 `ZhenDu-2.1.5-windows-x64-portable.zip`，完整解压后运行 `ZhenDu.exe`。软件内置简体中文和 English。[帧渡 Android](https://github.com/Xingkong3027/ZhenDu-Android)
 
 ## English
 
-ZhenDu **2.1.3** reduces validation time for split jobs. It runs the same per-file `ffprobe` checks on up to four segments at a time. Outputs are published in order once all checks pass. Temporary outputs for the job are cleaned up if validation fails or the job is cancelled.
+- The side-by-side source and task lists show thumbnails, resolution, duration, size and paths. Files without embedded art use a frame near 3 seconds. Split jobs occupy one row. Open Details to inspect, preview, open or copy individual outputs.
+- The processing log timestamps each message. Both scrollbar directions match the dark theme.
+- Compression, trim and split settings each have a button that copies the current tab's settings once to checked videos.
+- Optional precise trim works with compression disabled. Compatible H.264 MP4 files retain the source bitstream in the middle and re-encode boundaries as needed. Full re-encoding is a separate opt-in.
 
-On a Windows PC with a Ryzen 5 3500X, sequential and parallel validation were tested in five alternating rounds using the same 318 MiB MP4, FFmpeg binary and stream-copy arguments. Times are medians.
-
-| Job | Sequential → parallel total | Total time reduction | Validation only |
-| --- | ---: | ---: | ---: |
-| Split into 20 segments | 3.12 → 1.87 s | 40% | 2.21 → 0.98 s |
-| Split into 60 segments | 6.76 → 3.42 s | 49% | 6.13 → 2.61 s |
-
-For each segment count, SHA-256 hashes matched for one complete batch produced by all three paths: sequential validation, parallel validation and direct FFmpeg.
-
-Download **`ZhenDu-2.1.3-windows-x64-portable.zip`**, extract the entire archive, and run `ZhenDu.exe`. The portable package includes English and Simplified Chinese.
+Download `ZhenDu-2.1.5-windows-x64-portable.zip`, extract the entire archive and run `ZhenDu.exe`. The app includes English and Simplified Chinese. [ZhenDu for Android](https://github.com/Xingkong3027/ZhenDu-Android)

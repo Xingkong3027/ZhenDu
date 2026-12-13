@@ -7,7 +7,7 @@ from .language import UserError
 
 GROUPS = {
     "compression": PRESET_FIELDS | {"advanced"},
-    "clip": {"clip", "clip_start", "clip_end"},
+    "clip": {"clip", "clip_start", "clip_end", "precise_trim", "allow_trim_reencode"},
     "split": TASK_FIELDS,
 }
 DEFAULT_SYNC = {"compression": True, "clip": False, "split": False}
@@ -37,40 +37,22 @@ def config_from_draft(draft):
 
 
 class SourceSettings:
-    def __init__(self, defaults, sync):
+    def __init__(self, defaults):
         self.defaults = dict(defaults)
-        self.shared = dict(defaults)
-        self.sync = dict(sync)
         self.sources = {}
 
     def add(self, path, initial=None):
         if path not in self.sources:
-            values = dict(self.defaults if initial is None else initial)
-            for group, keys in GROUPS.items():
-                if self.sync[group]:
-                    values.update({key: self.shared[key] for key in keys})
-            self.sources[path] = values
+            self.sources[path] = dict(self.defaults if initial is None else initial)
 
     def update(self, path, values):
         if path in self.sources:
             self.sources[path] = dict(values)
-        for group, keys in GROUPS.items():
-            if self.sync[group]:
-                section = {key: values[key] for key in keys}
-                self.shared.update(section)
-                for source in self.sources.values():
-                    source.update(section)
 
-    def set_sync(self, group, enabled, values):
-        self.sync[group] = enabled
-        self.update(None, values)
+    def apply_group(self, group, values, paths):
+        section = {key: values[key] for key in GROUPS[group]}
+        for path in paths:
+            self.sources[path].update(section)
 
     def get(self, path):
         return dict(self.sources[path])
-
-    def blank(self):
-        values = dict(self.defaults)
-        for group, keys in GROUPS.items():
-            if self.sync[group]:
-                values.update({key: self.shared[key] for key in keys})
-        return values

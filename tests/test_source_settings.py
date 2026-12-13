@@ -11,27 +11,27 @@ from zhendu.source_settings import DEFAULT_SYNC, SourceSettings, config_from_dra
 
 class SourceSettingsTests(unittest.TestCase):
     def setUp(self):
-        self.model = SourceSettings(draft_from_config(JobConfig()), DEFAULT_SYNC)
+        self.model = SourceSettings(draft_from_config(JobConfig()))
         self.model.add("a")
         self.model.add("b")
 
-    def test_default_compression_shared_trim_split_independent(self):
+    def test_all_groups_are_independent_by_default(self):
+        original = self.model.get("b")
         values = self.model.get("a")
         values.update(quality=29, clip=True, clip_start="2", clip_end="8", split=True, split_count=4)
         self.model.update("a", values)
         other = self.model.get("b")
-        self.assertEqual(other["quality"], 29)
-        self.assertFalse(other["clip"])
-        self.assertFalse(other["split"])
+        self.assertEqual(other, original)
         self.assertTrue(self.model.get("a")["clip"])
 
-    def test_enable_sync_copies_current_and_disable_preserves_values(self):
+    def test_explicit_sync_copies_one_group_only_to_given_paths(self):
+        self.model.add("unchecked")
         values = self.model.get("a")
         values.update(split=True, split_mode="size", split_size_mb=42)
         self.model.update("a", values)
-        self.model.set_sync("split", True, values)
+        self.model.apply_group("split", values, ["b"])
         self.assertEqual(self.model.get("b")["split_size_mb"], 42)
-        self.model.set_sync("split", False, values)
+        self.assertNotEqual(self.model.get("unchecked")["split_size_mb"], 42)
         values["split_size_mb"] = 100
         self.model.update("a", values)
         self.assertEqual(self.model.get("b")["split_size_mb"], 42)
@@ -41,7 +41,7 @@ class SourceSettingsTests(unittest.TestCase):
         values.update(quality=33, clip=True, clip_start="12", clip_end="15", split=True)
         self.model.update("a", values)
         self.model.add("c")
-        self.assertEqual(self.model.get("c")["quality"], 33)
+        self.assertEqual(self.model.get("c")["quality"], self.model.defaults["quality"])
         self.assertFalse(self.model.get("c")["clip"])
         self.assertFalse(self.model.get("c")["split"])
 
@@ -62,7 +62,8 @@ class SourceSettingsTests(unittest.TestCase):
     def test_blank_end_uses_each_videos_own_duration_and_snapshots_are_independent(self):
         values = self.model.get("a")
         values.update(clip=True, clip_start="1", clip_end="")
-        self.model.set_sync("clip", True, values)
+        self.model.update("a", values)
+        self.model.apply_group("clip", values, ["b"])
         short = config_from_draft(self.model.get("b"))
         long = config_from_draft(self.model.get("a"))
         self.assertEqual(short.bounds(4), (1, 4))

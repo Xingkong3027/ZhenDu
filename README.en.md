@@ -5,6 +5,10 @@
 
 Preview, trim, split and compress videos in one window. Trim a range and split it in the same task, copy encoded video when compression is disabled, and save settings as presets available from a video's Explorer context menu.
 
+On mobile, [ZhenDu for Android](https://github.com/Xingkong3027/ZhenDu-Android) supports ARM64 devices running Android 10 or later. [Download for Android](https://github.com/Xingkong3027/ZhenDu-Android/releases)
+
+When trimming to A/B with compression disabled, enable Precise trim to copy the middle of a compatible H.264 MP4 and encode only the boundaries that need it. The option is off by default. Full re-encoding of the selected range requires a separate opt-in.
+
 ![ZhenDu in English](docs/images/main-en.png)
 
 ## Contents
@@ -49,7 +53,7 @@ Python is not required. Keep `_internal`, `ffmpeg` and the license files beside 
 
 The target is **64-bit Windows 10/11**. Local desktop validation used Windows 10 22H2. Hardware encoding needs compatible hardware and drivers. There is currently no installer, automatic updater, digital signature, or macOS/Linux release.
 
-Compare downloads with `SHA256SUMS.txt` on the release page. In PowerShell: `Get-FileHash .\ZhenDu-2.1.3-windows-x64-portable.zip -Algorithm SHA256`.
+Compare downloads with `SHA256SUMS.txt` on the release page. In PowerShell, run `Get-FileHash .\ZhenDu-2.1.5-windows-x64-portable.zip -Algorithm SHA256`.
 
 ## Quick start
 
@@ -65,17 +69,9 @@ Enable the setting to retain the previous layout: separate task subfolders, unde
 
 ## Multiple sources and synchronized settings
 
-With multiple sources, each processing tab shows its own **Sync settings** switch. **Editing** identifies the source whose settings are displayed.
+Each video keeps its own compression, trim and split settings. Select the source whose settings you want to use, check the targets, then click **Sync compression settings**, **Sync trim settings** or **Sync split settings** on the matching tab. Each button copies that tab's settings to the checked targets once. Later edits apply individually. An empty B uses the end of each video.
 
-| Tab | Default sync | Behavior |
-| --- | --- | --- |
-| Compress | On | Share encoding, picture, audio and container settings across all sources |
-| Trim | Off | Remember each source's enable switch and A/B times separately |
-| Split | Off | Remember each source's enable switch, mode and parameters separately |
-
-Enabling synchronization copies the **current source's settings for that tab** to every source, including unchecked sources. Later edits remain synchronized. Disabling it preserves the current values for individual editing. Unfinished time text survives source switches. Sync preferences persist; source lists and their drafts remain in the current session rather than becoming cross-file presets.
-
-For example, share compression while trimming source A to 2–8 seconds and splitting it into two parts, and trimming B to 1–3 seconds without splitting. Each job receives its own range and split rule. Newly added sources inherit only synchronized settings; by default they do not inherit another source's trim/split setup. An empty B means each video's own end.
+Sources and tasks appear side by side with a thumbnail, resolution, duration, size and path. Hover over a shortened path to see it in full. A split job takes one row. Select it and click **Details** to inspect, preview, open or copy each output separately. The processing log below the preview timestamps each message.
 
 Before submission, all checked sources are validated, and invalid settings identify the affected file without submitting a partial batch. Queued jobs retain their captured settings. Explorer preset commands explicitly apply that preset to all files passed in that request.
 

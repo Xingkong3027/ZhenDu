@@ -78,6 +78,8 @@ class JobConfig:
     clip: bool = False
     clip_start: float = 0.0
     clip_end: float | None = None
+    precise_trim: bool = False
+    allow_trim_reencode: bool = False
     split: bool = False
     split_mode: str = "count"
     split_count: int = 2
@@ -93,6 +95,8 @@ class JobConfig:
         return result
 
     def validate(self):
+        if not isinstance(self.precise_trim, bool) or not isinstance(self.allow_trim_reencode, bool):
+            raise UserError("精确截取选项无效。", "Invalid precise-trim option.")
         for key in ("quality", "width", "height", "audio_bitrate", "audio_track", "split_count"):
             if type(getattr(self, key)) is not int:
                 raise UserError("无效数值：{key}", "Invalid number: {key}", key=key)
@@ -211,7 +215,7 @@ class Store:
         if not name.strip():
             raise UserError("请输入预设名称。", "Enter a preset name.")
         config.validate()
-        keep = PRESET_FIELDS | (TASK_FIELDS if include_task else set()) | ({"clip", "clip_start", "clip_end"} if include_clip else set())
+        keep = PRESET_FIELDS | (TASK_FIELDS if include_task else set()) | ({"clip", "clip_start", "clip_end", "precise_trim", "allow_trim_reencode"} if include_clip else set())
         preset = {"id": identifier or uuid.uuid4().hex, "name": name.strip()[:80], "context": bool(context),
                   "settings": {key: value for key, value in asdict(config).items() if key in keep}}
         self.validate_preset(preset)

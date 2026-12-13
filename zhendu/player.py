@@ -250,22 +250,24 @@ class Player(QWidget):
         layout.addWidget(self.message)
         self.slider = SeekSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 1)
-        layout.addWidget(self.slider)
+        timeline = QHBoxLayout()
+        timeline.addWidget(self.slider, 1)
+        layout.addLayout(timeline)
         control = QHBoxLayout()
         self.play_button = self.button("播放", "Play", self.toggle)
         self.previous = self.button("−0.1 秒", "−0.1 s", lambda: self.seek_step(-0.1))
         self.next = self.button("+0.1 秒", "+0.1 s", lambda: self.seek_step(0.1))
-        self.time_label = QLabel("00:00:00.000 / 00:00:00.000")
+        self.time_label = QLabel("00:00.000 / 00:00.000")
         self.time_label.setObjectName("timecode")
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        timeline.addWidget(self.time_label)
         for widget in (self.play_button, self.previous, self.next):
             control.addWidget(widget)
         control.addStretch()
-        control.addWidget(self.time_label)
         layout.addLayout(control)
         marks = QHBoxLayout()
-        self.a_button = self.button("当前画面设为 A", "Set A here", lambda: self.mark_start.emit(self.media.position() / 1000))
-        self.b_button = self.button("当前画面设为 B", "Set B here", lambda: self.mark_end.emit(self.media.position() / 1000))
+        self.a_button = self.button("设为 A", "Set A", lambda: self.mark_start.emit(self.media.position() / 1000))
+        self.b_button = self.button("设为 B", "Set B", lambda: self.mark_end.emit(self.media.position() / 1000))
         self.loop = QCheckBox()
         self.bindings.append((self.loop, "循环 A/B", "Loop A/B"))
         marks.addWidget(self.a_button)
@@ -475,7 +477,7 @@ class Player(QWidget):
         position = self.media.position()
         if not self.dragging:
             self.slider.setValue(position)
-        self.time_label.setText(f"{time_text((self.pending_seek if self.dragging else position) / 1000)} / {time_text(self.duration)}")
+        self.set_time_label(self.pending_seek if self.dragging else position)
         if self.expanded:
             self.expanded.sync()
 
@@ -489,7 +491,12 @@ class Player(QWidget):
         self.pending_seek = min(value, max(0, self.media.duration() - 1))
         if not self.seek_timer.isActive():
             self.seek_timer.start()
-        self.time_label.setText(f"{time_text(value / 1000)} / {time_text(self.duration)}")
+        self.set_time_label(value)
+
+    def set_time_label(self, position_ms):
+        current = time_text(position_ms / 1000).removeprefix("00:")
+        duration = time_text(self.duration).removeprefix("00:")
+        self.time_label.setText(f"{current} / {duration}")
 
     def drag_end(self, value=None):
         self.seek_timer.stop()

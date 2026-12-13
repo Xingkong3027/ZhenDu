@@ -1,5 +1,17 @@
 # 更新记录 / Changelog
 
+## 2.1.5
+
+- 素材和任务队列并排显示封面与媒体信息，预览下方常驻带时间的处理日志。
+- 压缩、截取、分割可分别按需同步到勾选的素材。
+- Show covers and media details in side-by-side source and task lists, with a timestamped processing log below the preview.
+- Copy compression, trim and split settings separately to checked sources on demand.
+
+## 2.1.4
+
+- 关闭压缩时可选精确截取，默认关闭。兼容的 H.264 MP4 保留区间中间的原始码流。
+- Added opt-in precise trim with compression disabled. Compatible H.264 MP4 footage retains the original bitstream in the middle of the range.
+
 ## 2.1.3
 
 - 多段任务最多并行校验 4 段，每段仍执行原有的 `ffprobe` 检查。全部通过后按原顺序发布，校验失败或取消时清理任务输出。

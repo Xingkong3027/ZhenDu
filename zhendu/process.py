@@ -24,11 +24,11 @@ class Runner:
         if self.cancelled.is_set():
             raise Cancelled()
 
-    def start(self, args):
+    def start(self, args, *, binary=False):
         self.check()
+        text_options = {} if binary else {"text": True, "encoding": "utf-8", "errors": "replace"}
         process = subprocess.Popen([str(arg) for arg in args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                   **hidden_process_options())
+                                   stderr=subprocess.PIPE, **text_options, **hidden_process_options())
         with self.lock:
             self.processes.add(process)
         if self.cancelled.is_set():
@@ -56,8 +56,8 @@ class Runner:
         with self.lock:
             self.processes.discard(process)
 
-    def capture(self, args, timeout=30):
-        process = self.start(args)
+    def capture(self, args, timeout=30, *, binary=False):
+        process = self.start(args, binary=True) if binary else self.start(args)
         deadline = time.monotonic() + timeout
         try:
             while True:
@@ -68,6 +68,8 @@ class Runner:
                     stdout, stderr = process.communicate(timeout=0.15)
                     self.check()
                     if process.returncode:
+                        if binary:
+                            stderr = stderr.decode("utf-8", errors="replace")
                         raise RuntimeError(stderr.strip()[-4000:] or f"Exit code {process.returncode}")
                     return stdout
                 except subprocess.TimeoutExpired:
